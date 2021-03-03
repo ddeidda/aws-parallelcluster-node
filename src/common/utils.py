@@ -11,6 +11,7 @@
 # See the License for the specific language governing permissions and limitations under the License.
 import collections
 import itertools
+import json
 import logging
 import os
 import pwd
@@ -257,21 +258,32 @@ def _fetch_instance_info(region, proxy_config, instance_type):
     :return: dict with the same format as those returned in the "InstanceTypes" array of the
              object returned by DescribeInstanceTypes
     """
-    emsg_format = "Error when calling DescribeInstanceTypes for instance type {instance_type}: {exception_message}"
-    ec2_client = boto3.client("ec2", region_name=region, config=proxy_config)
-    try:
-        return ec2_client.describe_instance_types(InstanceTypes=[instance_type]).get("InstanceTypes")[0]
-    except ClientError as client_error:
-        log.critical(
-            emsg_format.format(
-                instance_type=instance_type, exception_message=client_error.response.get("Error").get("Message")
+
+    instance_type_data = None
+    with open("/etc/chef/dna.json") as dna_json:
+        additional_instance_types_data = json.load(dna_json).get("instance_types_data", None)
+
+    if additional_instance_types_data and instance_type in additional_instance_types_data.keys():
+        instance_type_data = additional_instance_types_data[instance_type]
+    log.info("instance_types_data: {0}".format(instance_type_data))
+
+    if not instance_type_data:
+        emsg_format = "Error when calling DescribeInstanceTypes for instance type {instance_type}: {exception_message}"
+        ec2_client = boto3.client("ec2", region_name=region, config=proxy_config)
+        try:
+            instance_type_data = ec2_client.describe_instance_types(InstanceTypes=[instance_type]).get("InstanceTypes")[0]
+        except ClientError as client_error:
+            log.critical(
+                emsg_format.format(
+                    instance_type=instance_type, exception_message=client_error.response.get("Error").get("Message")
+                )
             )
-        )
-        raise  # NOTE: raising ClientError is necessary to trigger retries
-    except Exception as exception:
-        emsg = emsg_format.format(instance_type=instance_type, exception_message=exception)
-        log.critical(emsg)
-        raise CriticalError(emsg)
+            raise  # NOTE: raising ClientError is necessary to trigger retries
+        except Exception as exception:
+            emsg = emsg_format.format(instance_type=instance_type, exception_message=exception)
+            log.critical(emsg)
+            raise CriticalError(emsg)
+    return instance_type_data
 
 
 def _get_instance_info(region, proxy_config, instance_type):
